@@ -197,3 +197,4 @@ CMakeFiles/
 # scene data
 data/
 configs/
+tests/
