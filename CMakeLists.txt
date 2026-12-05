@@ -27,6 +27,7 @@ add_definitions(-DGLM_FORCE_SWIZZLE)
 # Specifies .cpp and .h files to be passed to the compiler
 add_executable(${PROJECT_NAME}
   src/main.cpp
+  src/modeling/lsystem.h src/modeling/lsystem.cpp
   
   src/camera/camera.cpp
   src/raytracer/raytracer.cpp
