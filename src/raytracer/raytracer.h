@@ -1,6 +1,9 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <optional>
+#include <random>
+#include "environmentmap.h"
 #include "ray.h"
 #include "bvh.h"
 #include "lighting.h"
@@ -37,6 +40,9 @@ public:
         bool onlyRenderNormals   = false;
         bool enableMipMapping    = false;
         bool mipDebugColors      = false;
+        std::string environmentDirectory;
+        int environmentSamples = 16;
+        float exposure = 0.f;
     };
 
 public:
@@ -59,6 +65,7 @@ private:
     std::vector<SceneLightData> m_lights;
     Lighting m_lighting;
     TextureMapper m_textures;
+    std::optional<EnvironmentMap> m_environment;
     float m_rayOffset = 0.0001f;
     glm::vec3 m_cameraRight;
     glm::vec3 m_cameraUp;
@@ -69,10 +76,11 @@ private:
     bool isInShadow(Intersection& hit, LightSample& light);
 
     // checks if we need to shade the intersection
-    glm::vec3 shadeHit(Intersection& hit, Ray& ray, glm::vec2 uv, float level);
+    glm::vec3 shadeHit(Intersection& hit, Ray& ray, glm::vec2 uv, float level,
+                       std::mt19937& lightRng);
     // helpers that pull out the intersection logic so the final render fx is cleaner
     Intersection findHit(Ray& ray, HitQuery query, float maxT);
-    glm::vec3 traceRay(Ray ray, int depth, PixelFootprint footprint);
+    glm::vec3 traceRay(Ray ray, int depth, PixelFootprint footprint, std::mt19937& lightRng);
     PixelFootprint eyeFootprint(Intersection& hit, Ray& ray);
 };
 

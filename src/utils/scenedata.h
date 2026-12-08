@@ -157,6 +157,7 @@ struct ScenePrimitive {
     PrimitiveType type;
     SceneMaterial material;
     std::string meshfile; // Used for triangle meshes
+    bool useEnvironmentTexture = false;
 };
 
 // ADDED: a new struct building on RenderShapeData which also stores transformation matrixes/inverses

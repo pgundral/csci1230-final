@@ -4,6 +4,7 @@
 #include "raytracescene.h"
 #include "utils/scenedata.h"
 
+#include <glm/gtc/constants.hpp>
 #include <cmath>
 #include <limits>
 #include <algorithm>
@@ -23,6 +24,17 @@ static RGBA toRGBA(glm::vec3 color){
         (std::uint8_t)(std::round(color.b * 255.0f)),
         255
     };
+}
+
+// Apply exposure and Reinhard tone mapping before encoding linear RGB as sRGB.
+static glm::vec3 toDisplayColor(glm::vec3 color, double exposureScale) {
+    for (int c = 0; c < 3; ++c) {
+        double linear = std::max(0.f, color[c]) * exposureScale;
+        float mapped = float(linear / (1.0 + linear));
+        color[c] = mapped <= 0.0031308f ? 12.92f * mapped
+                 : 1.055f * std::pow(mapped, 1.f / 2.4f) - 0.055f;
+    }
+    return color;
 }
 
 RayTracer::RayTracer(Config config) :
@@ -60,15 +72,48 @@ Intersection RayTracer::findHit(Ray& ray, HitQuery query, float maxT) {
     return best;
 }
 
-// 
-glm::vec3 RayTracer::shadeHit(Intersection& hit, Ray& ray, glm::vec2 uv, float level) {
+static glm::vec3 sampleHemisphere(glm::vec3 n, float u, float v) {
+    glm::vec3 axis(0.f, 1.f, 0.f);
+    if (std::abs(n.y) > 0.9f) axis = glm::vec3(1.f, 0.f, 0.f);
+    glm::vec3 tangent = glm::normalize(glm::cross(axis, n));
+    glm::vec3 bitangent = glm::cross(n, tangent);
+    float r = std::sqrt(u);
+    float phi = glm::two_pi<float>() * v;
+    return tangent * (r * std::cos(phi)) + bitangent * (r * std::sin(phi))
+         + n * std::sqrt(1.f - u);
+}
+
+glm::vec3 RayTracer::shadeHit(Intersection& hit, Ray& ray, glm::vec2 uv, float level,
+                              std::mt19937& lightRng) {
     SceneMaterial& material = hit.object->primitive.material;
     glm::vec3 toViewer = -glm::normalize(glm::vec3(ray.direction));
     glm::vec3 diffuse = m_textures.diffuseColor(
         hit, uv, m_globalData, m_config.enableTextureMap, level);
 
-    // Ambient is always added
+    if (m_environment && hit.object->primitive.useEnvironmentTexture
+                      && hit.cubeFace.axis == 1 && hit.cubeFace.face > 0.f) {
+        const glm::vec3 capturePoint(0.f, 1.6f, 0.f);
+        glm::vec3 ground = glm::max(m_environment->sample(hit.pos - capturePoint),
+                                    glm::vec3(0.f));
+        glm::vec3 albedo = ground / (glm::vec3(1.f) + ground);
+        diffuse = m_globalData.kd * albedo;
+    }
+
     glm::vec3 color = m_globalData.ka * glm::vec3(material.cAmbient);
+    if (m_environment) {
+        std::uniform_real_distribution<float> unit(0.f, 1.f);
+        glm::vec3 sum(0.f);
+        for (int i = 0; i < m_config.environmentSamples; ++i) {
+            float u = unit(lightRng);
+            float v = unit(lightRng);
+            LightSample sky;
+            sky.direction = sampleHemisphere(hit.normal.coords, u, v);
+            // Occluded directions contribute zero to the hemisphere average.
+            if (m_config.enableShadow && isInShadow(hit, sky)) continue;
+            sum += m_environment->sample(sky.direction);
+        }
+        color = diffuse * (sum / float(m_config.environmentSamples));
+    }
 
     for (SceneLightData& source : m_lights) {
         LightSample light = m_lighting.sampleLight(source, hit.pos);
@@ -97,11 +142,15 @@ bool RayTracer::isInShadow(Intersection& hit, LightSample& light) {
 }
 
 // moved all of the ray tracing to here and added depth support
-glm::vec3 RayTracer::traceRay(Ray ray, int depth, PixelFootprint footprint) {
+glm::vec3 RayTracer::traceRay(Ray ray, int depth, PixelFootprint footprint, std::mt19937& lightRng) {
     // for our ray, find best Intersection
     countTrace(depth == 0 ? stats.primary : stats.reflected);
     Intersection best = findHit(ray, HitQuery::Closest, std::numeric_limits<float>::infinity());
-    if (best.object == nullptr) return glm::vec3(0.f);
+    if (!best.object) {
+        if (m_environment && !m_config.onlyRenderNormals)
+            return m_environment->sample(glm::vec3(ray.direction));
+        return glm::vec3(0.f);
+    }
     Intersection objectHit = best;
 
     // the POS is still in object space. 
@@ -136,7 +185,7 @@ glm::vec3 RayTracer::traceRay(Ray ray, int depth, PixelFootprint footprint) {
     }
 
     // now implement lighting
-    glm::vec3 color = shadeHit(best, ray, uv, level);
+    glm::vec3 color = shadeHit(best, ray, uv, level, lightRng);
     SceneMaterial& material = best.object->primitive.material;
     glm::vec3 reflectionWeight = m_globalData.ks * glm::vec3(material.cReflective);
     bool reflective = reflectionWeight.r > 0.f
@@ -152,7 +201,7 @@ glm::vec3 RayTracer::traceRay(Ray ray, int depth, PixelFootprint footprint) {
 
         glm::vec3 start = best.pos + m_rayOffset * reflected;
         Ray reflectedRay(start, reflected, CoordinateSpace::WORLD_SPACE);
-        color += reflectionWeight * traceRay(reflectedRay, depth + 1, footprint);
+        color += reflectionWeight * traceRay(reflectedRay, depth + 1, footprint, lightRng);
     }
     return color;
 }
@@ -183,6 +232,10 @@ PixelFootprint RayTracer::eyeFootprint(Intersection& hit, Ray& ray) {
 }
 
 void RayTracer::prepareScene(const RayTraceScene &scene) {
+    m_environment.reset();
+    if (!m_config.environmentDirectory.empty())
+        m_environment.emplace(m_config.environmentDirectory);
+
     using Clock = std::chrono::steady_clock;
     std::chrono::duration<double, std::milli> loadTime{}, buildTime{};
     auto shapes = scene.getShapes();
@@ -250,6 +303,7 @@ void RayTracer::render(RGBA *imageData, const RayTraceScene &scene) {
     }
 
     std::mt19937 generator(1234);
+    std::mt19937 lightRng(5678);
     std::uniform_real_distribution<float> random01(0.f, 1.f);
     glm::mat4 cameraToWorld = camera.getCameraToWorld();
     m_cameraRight = glm::vec3(cameraToWorld * glm::vec4(1.f, 0.f, 0.f, 0.f));
@@ -257,6 +311,10 @@ void RayTracer::render(RGBA *imageData, const RayTraceScene &scene) {
     float samplesAlongAxis = std::sqrt((float)sampleCount);
     m_sampleWidth = U / (scene.width() * samplesAlongAxis);
     m_sampleHeight = V / (scene.height() * samplesAlongAxis);
+
+    bool hdrOutput = m_environment && !m_config.onlyRenderNormals && !m_config.mipDebugColors;
+    // Beyond this range all positive float radiances round to white or black in the PNG.
+    double exposureScale = std::exp2(double(std::clamp(m_config.exposure, -256.f, 256.f)));
 
     for (int j = 0; j < scene.height(); ++j) {
         for (int i = 0; i < scene.width(); ++i) {
@@ -287,11 +345,13 @@ void RayTracer::render(RGBA *imageData, const RayTraceScene &scene) {
                 auto uvk = glm::vec3(U * viewX, V * viewY, -1);
                 Ray camRay = Ray(eye, uvk, CoordinateSpace::CAMERA_SPACE);
                 camera.toWorldSpace(camRay);
-                color += traceRay(camRay, 0, PixelFootprint{});
+                color += traceRay(camRay, 0, PixelFootprint{}, lightRng);
             }
 
             int pixelIndex = j * scene.width() + i;
-            imageData[pixelIndex] = toRGBA(color / (float)sampleCount);
+            color /= float(sampleCount);
+            if (hdrOutput) color = toDisplayColor(color, exposureScale);
+            imageData[pixelIndex] = toRGBA(color);
         }
     }
     std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - renderStart;

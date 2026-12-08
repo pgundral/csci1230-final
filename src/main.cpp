@@ -1,10 +1,12 @@
 #include "modeling/lsystem.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include <QTemporaryDir>
 #include <optional>
 #include <cmath>
 #include <QCoreApplication>
 #include <QCommandLineParser>
 #include <QImage>
+#include <QImageReader>
 #include <QtCore>
 
 #include <iostream>
@@ -45,6 +47,23 @@ static LSystem::Config readTreeConfig(const QSettings& settings) {
     return c;
 }
 
+static glm::vec3 readColor(const QSettings& settings, const QString& key,
+                           glm::vec3 fallback) {
+    if (!settings.contains(key)) return fallback;
+    const auto parts = settings.value(key).toString().simplified().split(' ');
+    if (parts.size() != 3)
+        throw std::runtime_error("expected three RGB values for " + key.toStdString());
+
+    glm::vec3 color(0.f);
+    for (int i = 0; i < 3; ++i) {
+        bool ok;
+        color[i] = parts[i].toFloat(&ok);
+        if (!ok || !std::isfinite(color[i]) || color[i] < 0.f || color[i] > 1.f)
+            throw std::runtime_error("invalid RGB value for " + key.toStdString());
+    }
+    return color;
+}
+
 static void addTreeShape(RenderData& data, const std::string& path, glm::vec3 color) {
     RenderShapeData shape{};
     shape.ctm = glm::mat4(1.f);
@@ -55,6 +74,59 @@ static void addTreeShape(RenderData& data, const std::string& path, glm::vec3 co
     m.cAmbient = glm::vec4(color, 1.f);
     m.cDiffuse = glm::vec4(color, 1.f);
     data.shapes.push_back(shape);
+}
+
+static void addFloor(RenderData& data, bool useEnvironmentTexture, const SceneFileMap& textureMap) {
+    RenderShapeData floor{};
+    floor.ctm = glm::translate(glm::mat4(1.f), glm::vec3(0.f, -0.05f, 0.f));
+    floor.ctm = glm::scale(floor.ctm, glm::vec3(20.f, 0.1f, 20.f));
+    floor.primitive.type = PrimitiveType::PRIMITIVE_CUBE;
+    floor.primitive.useEnvironmentTexture = useEnvironmentTexture;
+
+    SceneMaterial& m = floor.primitive.material;
+    m.clear();
+    m.cDiffuse = glm::vec4(0.15f, 0.23f, 0.55f, 1.f);
+    m.cAmbient = m.cDiffuse;
+    m.cReflective = glm::vec4(0.85f, 0.85f, 0.85f, 1.f);
+    m.cSpecular = glm::vec4(0.25f, 0.25f, 0.25f, 1.f);
+    m.shininess = 32.f;
+    m.textureMap = textureMap;
+    if (textureMap.isUsed) m.blend = 1.f;
+    data.shapes.push_back(floor);
+}
+
+static void readFloorTexture(const QSettings& settings, const QString& filename, SceneFileMap& map) {
+    QString path = QFileInfo(settings.fileName()).absoluteDir().absoluteFilePath(filename);
+    if (!QImageReader(path).canRead())
+        throw std::runtime_error("cannot read Floor/texture-file: " + path.toStdString());
+
+    bool ok;
+    float repeat = settings.value("Floor/texture-repeat", 1.f).toFloat(&ok);
+    if (!ok || !std::isfinite(repeat) || repeat <= 0.f)
+        throw std::runtime_error("Floor/texture-repeat must be a positive number");
+
+    map.isUsed = true;
+    map.filename = path.toStdString();
+    map.repeatU = map.repeatV = repeat;
+}
+
+static void readEnvironment(const QSettings& settings, RayTracer::Config& config,
+                            bool texturedFloor) {
+    QString directory = settings.value("Environment/directory").toString().trimmed();
+    if (!directory.isEmpty()) {
+        QDir iniDir = QFileInfo(settings.fileName()).absoluteDir();
+        config.environmentDirectory = iniDir.absoluteFilePath(directory).toStdString();
+    } else if (texturedFloor) {
+        throw std::runtime_error("Floor/use-environment-texture needs Environment/directory");
+    }
+
+    bool ok;
+    config.environmentSamples = settings.value("Environment/samples", config.environmentSamples).toInt(&ok);
+    if (!ok || config.environmentSamples <= 0)
+        throw std::runtime_error("Environment/samples must be a positive integer");
+    config.exposure = settings.value("Environment/exposure", config.exposure).toFloat(&ok);
+    if (!ok || !std::isfinite(config.exposure))
+        throw std::runtime_error("Environment/exposure must be a finite number");
 }
 
 int main(int argc, char *argv[])
@@ -86,8 +158,26 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    bool treeEnabled = settings.value("Tree/enabled", false).toBool();
+    bool floorEnabled = settings.value("Floor/enabled", treeEnabled).toBool();
+    bool texturedFloor = floorEnabled && settings.value("Floor/use-environment-texture", false).toBool();
+    RayTracer::Config rtConfig{};
+    QString floorFile = settings.value("Floor/texture-file").toString().trimmed();
+    bool useFloorFile = floorEnabled && !texturedFloor && !floorFile.isEmpty();
+    rtConfig.enableTextureMap = settings.value("Feature/texture", useFloorFile).toBool();
+    SceneFileMap floorTexture;
+    floorTexture.clear();
+    try {
+        if (useFloorFile && rtConfig.enableTextureMap)
+            readFloorTexture(settings, floorFile, floorTexture);
+        readEnvironment(settings, rtConfig, texturedFloor);
+    } catch (const std::runtime_error& error) {
+        std::cerr << "Error reading INI: " << error.what() << '\n';
+        return 1;
+    }
+
     std::optional<QTemporaryDir> treeFiles;
-    if (settings.value("Tree/enabled", false).toBool()) {
+    if (treeEnabled) {
         try {
             auto config = readTreeConfig(settings);
             treeFiles.emplace();
@@ -98,14 +188,16 @@ int main(int argc, char *argv[])
             auto leaves = treeFiles->filePath("leaves.obj").toStdString();
             LSystem(config).writeTree(bark, leaves);
 
-            addTreeShape(metaData, bark, glm::vec3(0.34f, 0.19f, 0.10f));
+            addTreeShape(metaData, bark, readColor(settings, "Tree/bark-color", {0.34f, 0.19f, 0.10f}));
             if (config.leaves)
-                addTreeShape(metaData, leaves, glm::vec3(0.23f, 0.52f, 0.11f));
+                addTreeShape(metaData, leaves, readColor(settings, "Tree/leaf-color", {0.23f, 0.52f, 0.11f}));
         } catch (const std::runtime_error& error) {
             std::cerr << "Error generating tree: " << error.what() << '\n';
             return 1;
         }
     }
+
+    if (floorEnabled) addFloor(metaData, texturedFloor, floorTexture);
 
     // Raytracing-relevant code starts here
 
@@ -118,12 +210,9 @@ int main(int argc, char *argv[])
     RGBA *data = reinterpret_cast<RGBA *>(image.bits());
 
     // Setting up the raytracer
-    RayTracer::Config rtConfig{};
     rtConfig.enableShadow        = settings.value("Feature/shadows").toBool();
-    rtConfig.enableReflection    = settings.value("Feature/reflect").toBool();
+    rtConfig.enableReflection    = settings.value("Feature/reflect", floorEnabled).toBool();
     rtConfig.enableRefraction    = settings.value("Feature/refract").toBool();
-
-    rtConfig.enableTextureMap = settings.value("Feature/texture").toBool();
 
     if (rtConfig.enableTextureMap)
         rtConfig.textureFilterType = IniUtils::textureFilterTypeFromString(settings.value("Feature/texture-filter").toString());
@@ -138,7 +227,7 @@ int main(int argc, char *argv[])
 
     rtConfig.enableAcceleration  = settings.value("Feature/acceleration").toBool();
     rtConfig.enableDepthOfField  = settings.value("Feature/depthoffield").toBool();
-    rtConfig.maxRecursiveDepth   = settings.value("Settings/maximum-recursive-depth").toInt();
+    rtConfig.maxRecursiveDepth   = settings.value("Settings/maximum-recursive-depth", floorEnabled ? 1 : 0).toInt();
     rtConfig.onlyRenderNormals   = settings.value("Settings/only-render-normals").toBool();
 
     rtConfig.enableMipMapping = settings.value("Feature/mipmapping").toBool();

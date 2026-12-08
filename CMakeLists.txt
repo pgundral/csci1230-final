@@ -18,6 +18,7 @@ find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(Qt6 REQUIRED COMPONENTS Gui)
 find_package(Qt6 REQUIRED COMPONENTS Xml)
+find_package(OpenEXR 3 CONFIG REQUIRED)
 
 # Allows you to include files from within those directories, without prefixing their filepaths
 include_directories(src)
@@ -53,6 +54,7 @@ add_executable(${PROJECT_NAME}
   src/raytracer/texturemapper.cpp
   src/raytracer/imagefilter.h
   src/raytracer/imagefilter.cpp
+  src/raytracer/environmentmap.h src/raytracer/environmentmap.cpp
   src/raytracer/lighting.h
   src/raytracer/lighting.cpp
   src/raytracer/ray.cpp
@@ -76,6 +78,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt::Core
     Qt::Gui
     Qt::Xml
+    OpenEXR::OpenEXR
 )
 
 # Set this flag to silence warnings on Windows
