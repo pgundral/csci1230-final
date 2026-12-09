@@ -1,0 +1,11 @@
+{
+  "globalData": { "ambientCoeff": 0.42, "diffuseCoeff": 0.86, "specularCoeff": 0.12 },
+  "cameraData": {
+    "position": [4, 3.0, 7], "focus": [0, 2.05, 0], "up": [0, 1, 0], "heightAngle": 45
+  },
+  "groups": [
+    { "lights": [
+      { "type": "directional", "direction": [-0.6, -1, -0.8], "color": [1, 1, 1] }
+    ] }
+  ]
+}

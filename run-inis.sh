@@ -1,4 +1,8 @@
 #!/bin/bash
+set -e
+
+cd "$(dirname "$0")"
+ini_dir=${1:-template_inis/tree}
 
 find_qt_bin_windows() {
   local qt_dir="C:/Qt"
@@ -7,11 +11,11 @@ find_qt_bin_windows() {
     if [ -n "$qt_bin" ]; then
       echo "$qt_bin"
     else
-      echo "Error: Qt bin directory not found."
+      echo "Error: Qt bin directory not found." >&2
       exit 1
     fi
   else
-    echo "Error: Qt directory not found at $qt_dir."
+    echo "Error: Qt directory not found at $qt_dir." >&2
     exit 1
   fi
 }
@@ -21,26 +25,28 @@ if [[ "$OSTYPE" == "msys" ]] || [[ "$OSTYPE" == "cygwin" ]] || [[ "$OSTYPE" == "
   export PATH="$QT_BIN_DIR:$PATH"
 fi
 
-BUILD_PROJECT_DIR=$(find build -type d -name "build-projects_*-Release" -print -quit)
-
-if [ -z "$BUILD_PROJECT_DIR" ]; then
-  echo "Error: Build directory for the project not found."
+shopt -s nullglob
+inis=("$ini_dir"/*.ini)
+if (( ${#inis[@]} == 0 )); then
+  echo "No INIs found in $ini_dir" >&2
   exit 1
 fi
 
-EXECUTABLE_PATH="$BUILD_PROJECT_DIR/final_project"
-INI_FILE=""
-
-for INI_FILE in template_inis/tree/*.ini; do
-  if [ -x "$EXECUTABLE_PATH" ] || [ -f "$EXECUTABLE_PATH.exe" ]; then
-    echo "Running $EXECUTABLE_PATH with $INI_FILE"
-    if [ -x "$EXECUTABLE_PATH" ]; then
-      "$EXECUTABLE_PATH" "$INI_FILE"
-    elif [ -f "$EXECUTABLE_PATH.exe" ]; then
-      "$EXECUTABLE_PATH.exe" "$INI_FILE"
+renderer=""
+for build_dir in build/tree-release build/build-projects_*-Release; do
+  for candidate in "$build_dir/final_project" "$build_dir/final_project.exe"; do
+    if [[ -x "$candidate" && -f "$candidate" ]]; then
+      renderer=$candidate
+      break 2
     fi
-  else
-    echo "Error: Executable $EXECUTABLE_PATH not found or is not executable."
-    exit 1
-  fi
+  done
+done
+if [[ -z "$renderer" ]]; then
+  echo "Release build of final_project not found under build/" >&2
+  exit 1
+fi
+
+for ini in "${inis[@]}"; do
+  echo "Running $renderer with $ini"
+  "$renderer" "$ini"
 done

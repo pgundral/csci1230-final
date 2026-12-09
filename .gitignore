@@ -199,3 +199,8 @@ data/
 configs/
 tests/
 assets/
+inis/
+tree_scenes/orbit/
+student_outputs/trees/growth/
+student_outputs/trees/frames/
+student_outputs/trees/frames120/
