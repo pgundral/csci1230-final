@@ -1,12 +1,12 @@
 # Final Project: Trees!
 
-# Demo
+## [Demo Video](https://drive.google.com/file/d/1tShDui8CuST2-N73oZDZTudysVTDHlMO/view?usp=sharing)
 
-# Features
+## Features
 
-The following features 
+The following features were added on to my existing code base for the Ray Tracer from Projects 2/3/4.
 
-## L-system (⭐️⭐️)
+### L-system (⭐️⭐️)
 
 I had to implement `Mesh` support first:
 - `Mesh` (in `mesh.h` and `mesh.cpp`) reads the OBJ file into arrays of positions, normals, and texture coordinates and generates define `MeshTriangle`s that index into those arrays.
@@ -27,7 +27,7 @@ __NOTE__: This implementation is based off chapter 2 of _The Algorithmic Beauty 
 - The `writeObj` helper exports the base tree and the leaves as _separate meshes_. This way, we can use `addTreeShape` in main to make `PreparedShape`s that have the flat brown and green colors defined _individually_.
 - ... The existing renderer takes over from here.
 
-## Bounding Volume Heirarchy (BVH) (⭐️⭐️⭐️⭐️)
+### Bounding Volume Heirarchy (BVH) (⭐️⭐️⭐️⭐️)
 
 For BVH acceleration, I added the `BVH` (`bvh.h` and `bvh.cpp`) class and `Bounds`:
 - `Bounds` stores the minimum and maximum corners of an axis-aligned bounding box. `Bounds::entry` uses the slab test to find where a ray enters the box.
@@ -38,7 +38,7 @@ Then, I implemented the BVH logic in the original renderer from project 2/3/4 in
 - Now, when we do `RayTracer::findHit`, we traverse the `m_shapeBVH` to find candidate shapes. Once in object space, for a mesh, `Ray::intersectMesh` traverses its _triangle_ BVH.
 - Camera and reflection rays use HitQuery::Closest to keep the nearest intersection. Shadow rays use HitQuery::Any to stop as soon as they find a blocker within the distance to the light.
 
-## Image Based Lighting (⭐️⭐️)
+### Image Based Lighting (⭐️⭐️)
 
 For image-based lighting, I added an `EnvironmentMap` class (in `environmentmap.h` and `environmentmap.cpp`) to interface with the HDR panorama images from AmbientCG.
 
@@ -52,7 +52,7 @@ For image-based lighting, I added an `EnvironmentMap` class (in `environmentmap.
 - Finally, we multiply the resulting illumination by the surface’s diffuse color from `TextureMapper::diffuseColor` and send it to the existing lighting pipeline. This allowed me to switch IBL on and off and/or use regular lights in the scenefile where I wanted.
 - As a final pass, if a camera ray or reflection ray misses _every_ object, `RayTracer::traceRay` samples the map directly in the ray’s direction (instead of just setting to black). This is how we see the sky all around the image.
 
-# References
+## References
 __Conceptual__
 
 * _The Algorithmic Beauty of Plants_. [Chapter 2](https://algorithmicbotany.org/papers/abop/abop-ch2.pdf)
