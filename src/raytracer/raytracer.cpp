@@ -110,9 +110,22 @@ glm::vec3 RayTracer::shadeHit(Intersection& hit, Ray& ray, glm::vec2 uv, float l
             sky.direction = sampleHemisphere(hit.normal.coords, u, v);
             // Occluded directions contribute zero to the hemisphere average.
             if (m_config.enableShadow && isInShadow(hit, sky)) continue;
-            sum += m_environment->sample(sky.direction);
+            sum += m_environment->sample(sky.direction, true);
         }
-        color = diffuse * (sum / float(m_config.environmentSamples));
+        glm::vec3 illumination = sum / float(m_config.environmentSamples);
+        if (m_environment->hasBrightTexels()) {
+            // Stratify the bright part separately so small suns contribute consistently.
+            int count = std::min(4, m_config.environmentSamples);
+            for (int i = 0; i < count; ++i) {
+                LightSample sky;
+                glm::vec3 radiance = m_environment->sampleBright((i + unit(lightRng)) / count,
+                                                                 sky.direction);
+                float cosine = glm::dot(hit.normal.coords, sky.direction);
+                if (cosine <= 0.f || (m_config.enableShadow && isInShadow(hit, sky))) continue;
+                illumination += radiance * (cosine / count);
+            }
+        }
+        color = diffuse * illumination;
     }
 
     for (SceneLightData& source : m_lights) {

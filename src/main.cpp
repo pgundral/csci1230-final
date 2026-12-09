@@ -87,8 +87,8 @@ static void addFloor(RenderData& data, bool useEnvironmentTexture, const SceneFi
     m.clear();
     m.cDiffuse = glm::vec4(0.15f, 0.23f, 0.55f, 1.f);
     m.cAmbient = m.cDiffuse;
-    m.cReflective = glm::vec4(0.85f, 0.85f, 0.85f, 1.f);
-    m.cSpecular = glm::vec4(0.25f, 0.25f, 0.25f, 1.f);
+    m.cReflective = glm::vec4(0, 0, 0, 1.f);
+    m.cSpecular = glm::vec4(0, 0, 0, 1.f);
     m.shininess = 32.f;
     m.textureMap = textureMap;
     if (textureMap.isUsed) m.blend = 1.f;

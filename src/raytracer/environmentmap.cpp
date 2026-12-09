@@ -51,10 +51,57 @@ EnvironmentMap::EnvironmentMap(const std::string& directory) {
     } catch (const std::exception& error) {
         throw std::runtime_error("could not read " + filename + ": " + error.what());
     }
+    prepareDiffuse();
     std::cout << "Environment: " << filename << " (" << m_width << " x " << m_height << ")\n";
 }
 
-glm::vec3 EnvironmentMap::sample(glm::vec3 direction) const {
+static float peak(glm::vec3 rgb) {
+    return std::max({rgb.r, rgb.g, rgb.b});
+}
+
+float EnvironmentMap::diffuseFraction(glm::vec3 color) const {
+    float value = peak(color);
+    return value > m_cutoff ? m_cutoff / value : 1.f;
+}
+
+void EnvironmentMap::prepareDiffuse() {
+    // Each latitude band covers a different solid angle on the sphere.
+    std::vector<double> solidAngle(m_height);
+    double total = 0;
+    const double pi = glm::pi<double>();
+    for (int y = 0; y < m_height; ++y) {
+        solidAngle[y] = (2 * pi / m_width) *
+            (std::cos(pi * y / m_height) - std::cos(pi * (y + 1) / m_height));
+        double row = 0;
+        for (int x = 0; x < m_width; ++x)
+            row += peak(m_pixels[size_t(y) * m_width + x]);
+        total += row * solidAngle[y];
+    }
+    // Split off outliers relative to this panorama's average brightness.
+    m_cutoff = float(32 * total / (4 * pi));
+    double weight = 0;
+    for (size_t i = 0; i < m_pixels.size(); ++i) {
+        double excess = peak(m_pixels[i]) - m_cutoff;
+        if (excess <= 0) continue;
+        weight += excess * solidAngle[i / m_width];
+        m_bright.push_back({i, weight});
+    }
+}
+
+glm::vec3 EnvironmentMap::sampleBright(float u, glm::vec3& direction) const {
+    double total = m_bright.back().cumulativeWeight;
+    auto it = std::lower_bound(m_bright.begin(), m_bright.end(), u * total,
+        [](const BrightTexel& texel, double value) { return texel.cumulativeWeight < value; });
+    size_t i = it->index;
+    double phi = ((double(i % m_width) + 0.5) / m_width - 0.5) * glm::two_pi<double>();
+    double theta = (double(i / m_width) + 0.5) / m_height * glm::pi<double>();
+    direction = glm::vec3(std::cos(phi) * std::sin(theta), std::cos(theta),
+                          std::sin(phi) * std::sin(theta));
+    // Selection probability already accounts for excess brightness and solid angle.
+    return (m_pixels[i] / peak(m_pixels[i])) * float(total / glm::pi<double>());
+}
+
+glm::vec3 EnvironmentMap::sample(glm::vec3 direction, bool diffuse) const {
     glm::vec3 d = glm::normalize(direction);
     float u = 0.5f + std::atan2(d.z, d.x) / glm::two_pi<float>();
     float v = std::acos(glm::clamp(d.y, -1.f, 1.f)) / glm::pi<float>();
@@ -65,7 +112,9 @@ glm::vec3 EnvironmentMap::sample(glm::vec3 direction) const {
     auto texel = [&](int col, int row) {
         col = (col % m_width + m_width) % m_width;
         row = std::clamp(row, 0, m_height - 1);
-        return m_pixels[size_t(row) * m_width + col];
+        glm::vec3 color = m_pixels[size_t(row) * m_width + col];
+        if (diffuse && hasBrightTexels()) color *= diffuseFraction(color);
+        return color;
     };
     glm::vec3 a = glm::mix(texel(x0, y0), texel(x0 + 1, y0), x - x0);
     glm::vec3 b = glm::mix(texel(x0, y0 + 1), texel(x0 + 1, y0 + 1), x - x0);
